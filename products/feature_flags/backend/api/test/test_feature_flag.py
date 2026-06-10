@@ -7699,6 +7699,7 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
         # The user-visible error is the friendly message, never the raw exception
         # (which can contain internal service URLs).
         self.assertEqual(history.error, get_friendly_error_message(CohortErrorCode.UNKNOWN))
+        assert history.error is not None
         self.assertNotIn("connection refused", history.error)
 
     @patch("posthog.api.cohort.time.sleep")
