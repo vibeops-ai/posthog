@@ -54,10 +54,12 @@ def _property_flag_filters(key: str, value: str, rollout_percentage: int = 100) 
 def test_batch_evaluation_returns_property_matched_persons(db: TestDB, api: DjangoAPI, env: TestEnv):
     from posthog.api.services.flags_service import batch_evaluate_flag_for_team
 
-    premium = db.create_person(["cohort_gen_user1"], {"plan": "premium"})
+    # Property values are unique per test so the exact-match assertions below cannot
+    # pick up persons leaked from another test (cleanup hiccup or service-side caching).
+    premium = db.create_person(["cohort_gen_user1"], {"plan": "premium_match"})
     db.create_person(["cohort_gen_user2"], {"plan": "free"})
 
-    flag = api.create_flag("cohort-gen-flag", _property_flag_filters("plan", "premium"))
+    flag = api.create_flag("cohort-gen-flag", _property_flag_filters("plan", "premium_match"))
 
     page = batch_evaluate_flag_for_team(
         team_id=env.team_id,
@@ -76,10 +78,10 @@ def test_batch_evaluation_returns_property_matched_persons(db: TestDB, api: Djan
 def test_batch_evaluation_paginates_with_cursor(db: TestDB, api: DjangoAPI, env: TestEnv):
     from posthog.api.services.flags_service import batch_evaluate_flag_for_team
 
-    person_ids = [db.create_person([f"cohort_gen_page_user{i}"], {"plan": "premium"}) for i in range(3)]
+    person_ids = [db.create_person([f"cohort_gen_page_user{i}"], {"plan": "premium_paginate"}) for i in range(3)]
     expected_uuids = {_person_uuid(db, pid) for pid in person_ids}
 
-    flag = api.create_flag("cohort-gen-paging-flag", _property_flag_filters("plan", "premium"))
+    flag = api.create_flag("cohort-gen-paging-flag", _property_flag_filters("plan", "premium_paginate"))
 
     matched: set[str] = set()
     cursor = 0
@@ -108,8 +110,8 @@ def test_batch_evaluation_paginates_with_cursor(db: TestDB, api: DjangoAPI, env:
 def test_batch_evaluation_rejects_stale_flag_version(db: TestDB, api: DjangoAPI, env: TestEnv):
     from posthog.api.services.flags_service import FlagVersionConflictError, batch_evaluate_flag_for_team
 
-    db.create_person(["cohort_gen_version_user"], {"plan": "premium"})
-    flag = api.create_flag("cohort-gen-version-flag", _property_flag_filters("plan", "premium"))
+    db.create_person(["cohort_gen_version_user"], {"plan": "premium_version"})
+    flag = api.create_flag("cohort-gen-version-flag", _property_flag_filters("plan", "premium_version"))
 
     with pytest.raises(FlagVersionConflictError):
         batch_evaluate_flag_for_team(

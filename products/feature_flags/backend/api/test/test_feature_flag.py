@@ -7658,6 +7658,13 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
 
         self.assertEqual(mock_batch_evaluate.call_count, 1)
 
+        cohort.refresh_from_db()
+        self.assertFalse(cohort.is_calculating)
+        self.assertEqual(cohort.errors_calculating, 1)
+        history = CohortCalculationHistory.objects.get(cohort=cohort)
+        self.assertEqual(history.error_code, CohortErrorCode.UNKNOWN)
+        self.assertEqual(history.error, get_friendly_error_message(CohortErrorCode.UNKNOWN))
+
     @patch("posthog.api.cohort.time.sleep")
     @patch("posthog.api.cohort.batch_evaluate_flag_for_team")
     def test_transient_errors_retry_then_succeed(self, mock_batch_evaluate, mock_sleep):
@@ -7745,8 +7752,9 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
 
     @patch("posthog.api.cohort.batch_evaluate_flag_for_team")
     def test_rerun_after_failure_is_idempotent(self, mock_batch_evaluate):
-        # A whole-task Celery retry re-inserts the same UUIDs; inserts dedupe on
-        # (cohort_id, person_id) so the count must not grow.
+        # Re-running after a failure (e.g. the user triggers cohort generation again)
+        # re-inserts the same UUIDs; inserts dedupe on (cohort_id, person_id) so the
+        # count must not grow.
         self._create_flag()
         person = _create_person(team=self.team, distinct_ids=["person1"], properties={"key": "value"}, immediate=True)
         flush_persons_and_events()

@@ -6,7 +6,6 @@ from django.conf import settings
 from django.db.models import Case, DurationField, ExpressionWrapper, F, Q, QuerySet, When
 from django.utils import timezone
 
-import requests
 import structlog
 import posthoganalytics
 from celery import chain, current_task, shared_task
@@ -648,10 +647,11 @@ def insert_cohort_from_filters(cohort_id: int, team_id: Optional[int] = None) ->
         )
 
 
-# Whole-task retry is safe: cohort inserts dedupe on (cohort_id, person_id), and the flag
-# version pin means a retry either resumes with the same definition or fails with a clear
-# version-conflict error (which is not a RequestException, so it is not retried).
-@shared_task(ignore_result=True, autoretry_for=(requests.RequestException,), retry_backoff=True, max_retries=1)
+# No task-level retry: transient failures are already retried per page with backoff
+# inside get_cohort_actors_for_feature_flag, and by the time an exception propagates
+# here the task has recorded final error state (calculation history, errors_calculating,
+# is_calculating=False) — a Celery retry after that would contradict the recorded state.
+@shared_task(ignore_result=True, max_retries=0)
 def insert_cohort_from_feature_flag(cohort_id: int, flag_key: str, team_id: int) -> None:
     from posthog.api.cohort import get_cohort_actors_for_feature_flag
 
