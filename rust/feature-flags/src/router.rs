@@ -304,7 +304,8 @@ pub fn router(
     // `flags_router` on purpose: it must not share the live path's concurrency limit or
     // request timeout (a page evaluates up to BATCH_FLAG_EVAL_MAX_LIMIT persons), and it
     // bypasses the /flags pipeline (no billing, no flag analytics). Auth is enforced in
-    // the handler via INTERNAL_REQUEST_TOKEN.
+    // the handler before the body is read: the handler accepts a raw `Body` (not `Bytes`)
+    // so unauthenticated requests are rejected without buffering the payload.
     let mut internal_endpoints: Router<State> = Router::new();
     if matches!(config.service_mode, ServiceMode::All | ServiceMode::Flags) {
         internal_endpoints = internal_endpoints
@@ -312,6 +313,9 @@ pub fn router(
                 "/internal/batch_flag_evaluation",
                 post(batch_flag_evaluation::batch_flag_evaluation),
             )
+            .layer(DefaultBodyLimit::max(
+                batch_flag_evaluation::MAX_BATCH_BODY_BYTES,
+            ))
             .layer(
                 ServiceBuilder::new()
                     .layer(HandleErrorLayer::new(|err: tower::BoxError| async move {

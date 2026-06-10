@@ -21,12 +21,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::{
+    body::Body,
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
-use bytes::Bytes;
 use common_database::PostgresReader;
 use common_metrics::inc;
 use common_types::PersonId;
@@ -231,13 +231,35 @@ async fn fetch_flags_with_target(
     Ok((flags, target_index))
 }
 
+/// The request is a small JSON object (~200 bytes typical), so 64 KiB is generous
+/// while protecting against oversized payloads.
+pub const MAX_BATCH_BODY_BYTES: usize = 64 * 1024;
+
 pub async fn batch_flag_evaluation(
     State(state): State<router::State>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Result<Json<BatchFlagEvaluationResponse>, BatchFlagEvaluationError> {
     let timer = common_metrics::timing_guard(FLAG_BATCH_EVAL_TIME, &[]);
-    let result = handle_batch_flag_evaluation(&state, &headers, &body).await;
+
+    // Authenticate before reading the body so unauthenticated clients cannot
+    // tie up resources by streaming large or slow request bodies.
+    if !is_internal_request_inner(state.config.internal_request_token.as_deref(), &headers) {
+        let outcome = "unauthorized";
+        inc(
+            FLAG_BATCH_EVAL_REQUESTS_COUNTER,
+            &[("outcome".to_string(), outcome.to_string())],
+            1,
+        );
+        timer.label("outcome", outcome).fin();
+        return Err(BatchFlagEvaluationError::Unauthorized);
+    }
+
+    let body_bytes = axum::body::to_bytes(body, MAX_BATCH_BODY_BYTES)
+        .await
+        .map_err(|e| BatchFlagEvaluationError::InvalidRequest(format!("body read error: {e}")))?;
+
+    let result = handle_batch_flag_evaluation(&state, &body_bytes).await;
 
     let outcome = match &result {
         Ok(_) => "success",
@@ -255,14 +277,8 @@ pub async fn batch_flag_evaluation(
 
 async fn handle_batch_flag_evaluation(
     state: &router::State,
-    headers: &HeaderMap,
-    body: &Bytes,
+    body: &[u8],
 ) -> Result<BatchFlagEvaluationResponse, BatchFlagEvaluationError> {
-    // Auth runs before body parsing so malformed unauthenticated requests get 401, not 400.
-    if !is_internal_request_inner(state.config.internal_request_token.as_deref(), headers) {
-        return Err(BatchFlagEvaluationError::Unauthorized);
-    }
-
     let request: BatchFlagEvaluationRequest = serde_json::from_slice(body)
         .map_err(|e| BatchFlagEvaluationError::InvalidRequest(format!("invalid JSON body: {e}")))?;
 
