@@ -21,6 +21,7 @@ from django.utils.timezone import now
 
 import requests
 from parameterized import parameterized
+from prometheus_client import REGISTRY
 from rest_framework import status
 from rest_framework.relations import ManyRelatedField
 
@@ -7540,6 +7541,11 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
     def _page(uuids: list[str], next_cursor: int | None = None, errors_count: int = 0) -> dict:
         return {"matched_person_uuids": uuids, "next_cursor": next_cursor, "errors_count": errors_count}
 
+    @staticmethod
+    def _metric(name: str, **labels: str) -> float:
+        # Metrics are process-global, so tests assert deltas against a before-value.
+        return REGISTRY.get_sample_value(name, labels or None) or 0.0
+
     @patch("posthog.api.cohort.batch_evaluate_flag_for_team")
     def test_deleted_flag_returns_empty_without_calling_service(self, mock_batch_evaluate):
         self._create_flag(deleted=True)
@@ -7601,8 +7607,18 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
 
         mock_batch_evaluate.return_value = self._page([str(p1.uuid), str(p2.uuid)])
 
+        completed_before = self._metric("cohort_flag_generation_completed_total", outcome="success")
+        duration_count_before = self._metric("cohort_flag_generation_duration_seconds_count", outcome="success")
+
         get_cohort_actors_for_feature_flag(cohort.pk, "some-feature", self.team.pk)
 
+        self.assertEqual(
+            self._metric("cohort_flag_generation_completed_total", outcome="success"), completed_before + 1
+        )
+        self.assertEqual(
+            self._metric("cohort_flag_generation_duration_seconds_count", outcome="success"),
+            duration_count_before + 1,
+        )
         mock_batch_evaluate.assert_called_once_with(
             team_id=self.team.pk,
             project_id=self.team.project_id,
@@ -7678,9 +7694,12 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
             self._page([str(person.uuid)]),
         ]
 
+        retries_before = self._metric("cohort_flag_generation_page_retries_total")
+
         get_cohort_actors_for_feature_flag(cohort.pk, "some-feature", self.team.pk)
 
         self.assertEqual(mock_batch_evaluate.call_count, 2)
+        self.assertEqual(self._metric("cohort_flag_generation_page_retries_total"), retries_before + 1)
         cohort.refresh_from_db()
         self.assertEqual(cohort.count, 1)
         self.assertEqual(cohort.errors_calculating, 0)
@@ -7693,10 +7712,15 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
 
         mock_batch_evaluate.side_effect = requests.ConnectionError("connection refused")
 
+        completed_before = self._metric("cohort_flag_generation_completed_total", outcome="unknown")
+
         with self.assertRaises(requests.ConnectionError):
             get_cohort_actors_for_feature_flag(cohort.pk, "some-feature", self.team.pk)
 
         self.assertEqual(mock_batch_evaluate.call_count, BATCH_FLAG_EVALUATION_PAGE_ATTEMPTS)
+        self.assertEqual(
+            self._metric("cohort_flag_generation_completed_total", outcome="unknown"), completed_before + 1
+        )
 
         cohort.refresh_from_db()
         self.assertFalse(cohort.is_calculating)

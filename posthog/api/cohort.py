@@ -15,7 +15,7 @@ import structlog
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field, extend_schema_view
 from loginas.utils import is_impersonated_session
-from prometheus_client import Counter
+from prometheus_client import Counter, Histogram
 from pydantic import (
     BaseModel,
     Field,
@@ -1651,6 +1651,29 @@ def will_create_loops(cohort: Cohort) -> bool:
 BATCH_FLAG_EVALUATION_PAGE_ATTEMPTS = 3
 BATCH_FLAG_EVALUATION_RETRY_BACKOFF_SECONDS = 2.0
 
+COHORT_FLAG_GENERATION_COMPLETED_COUNTER = Counter(
+    "cohort_flag_generation_completed_total",
+    "Cohort generations from a feature flag that finished, by outcome",
+    ["outcome"],  # "success" or a CohortErrorCode value ("flag_changed", "unknown")
+)
+
+COHORT_FLAG_GENERATION_DURATION_SECONDS = Histogram(
+    "cohort_flag_generation_duration_seconds",
+    "Duration of cohort generation from a feature flag in seconds",
+    ["outcome"],
+    buckets=[1, 5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200],
+)
+
+COHORT_FLAG_GENERATION_PAGE_RETRIES_COUNTER = Counter(
+    "cohort_flag_generation_page_retries_total",
+    "Transient batch flag evaluation page failures that were retried against the flags service",
+)
+
+COHORT_FLAG_GENERATION_EVAL_ERRORS_COUNTER = Counter(
+    "cohort_flag_generation_eval_errors_total",
+    "Per-person evaluation errors reported by the flags service during cohort generation",
+)
+
 
 def _batch_evaluate_flag_page_with_retries(
     *,
@@ -1664,6 +1687,7 @@ def _batch_evaluate_flag_page_with_retries(
     last_error: Exception | None = None
     for attempt in range(BATCH_FLAG_EVALUATION_PAGE_ATTEMPTS):
         if attempt > 0:
+            COHORT_FLAG_GENERATION_PAGE_RETRIES_COUNTER.inc()
             time.sleep(BATCH_FLAG_EVALUATION_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
         try:
             return batch_evaluate_flag_for_team(
@@ -1722,6 +1746,7 @@ def get_cohort_actors_for_feature_flag(cohort_id: int, flag: str, team_id: int, 
     expected_version = feature_flag.version or 0
 
     started_at = timezone.now()
+    start_monotonic = time.monotonic()
     eval_errors_count = 0
     try:
         uuids_to_add_to_cohort: list[str] = []
@@ -1736,7 +1761,10 @@ def get_cohort_actors_for_feature_flag(cohort_id: int, flag: str, team_id: int, 
                 limit=batchsize,
             )
             uuids_to_add_to_cohort.extend(page["matched_person_uuids"])
-            eval_errors_count += page.get("errors_count") or 0
+            page_errors_count = page.get("errors_count") or 0
+            if page_errors_count:
+                COHORT_FLAG_GENERATION_EVAL_ERRORS_COUNTER.inc(page_errors_count)
+            eval_errors_count += page_errors_count
 
             if len(uuids_to_add_to_cohort) >= batchsize:
                 cohort.insert_users_list_by_uuid(uuids_to_add_to_cohort, batchsize=batchsize, team_id=team_id)
@@ -1762,6 +1790,9 @@ def get_cohort_actors_for_feature_flag(cohort_id: int, flag: str, team_id: int, 
                 flag_key=feature_flag.key,
                 errors_count=eval_errors_count,
             )
+
+        COHORT_FLAG_GENERATION_COMPLETED_COUNTER.labels(outcome="success").inc()
+        COHORT_FLAG_GENERATION_DURATION_SECONDS.labels(outcome="success").observe(time.monotonic() - start_monotonic)
     except Exception as err:
         logger.exception(
             "cohort_from_feature_flag_failed",
@@ -1773,6 +1804,10 @@ def get_cohort_actors_for_feature_flag(cohort_id: int, flag: str, team_id: int, 
         capture_exception(err, additional_properties={"cohort_id": cohort_id, "team_id": team_id})
         error_code = (
             CohortErrorCode.FLAG_CHANGED if isinstance(err, FlagVersionConflictError) else CohortErrorCode.UNKNOWN
+        )
+        COHORT_FLAG_GENERATION_COMPLETED_COUNTER.labels(outcome=error_code.value).inc()
+        COHORT_FLAG_GENERATION_DURATION_SECONDS.labels(outcome=error_code.value).observe(
+            time.monotonic() - start_monotonic
         )
         # The history `error` field is user-visible via the calculation history API, so
         # store the friendly message; raw exception details (internal URLs, instance
