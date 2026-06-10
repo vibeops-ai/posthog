@@ -33,9 +33,11 @@ pytestmark = [
 
 
 def _person_uuid(db: TestDB, person_id: int) -> str:
-    cur = db.persons_conn.cursor()
-    cur.execute("SELECT uuid FROM posthog_person WHERE id = %s", (person_id,))
-    return str(cur.fetchone()[0])
+    with db.persons_conn.cursor() as cur:
+        cur.execute("SELECT uuid FROM posthog_person WHERE id = %s", (person_id,))
+        row = cur.fetchone()
+    assert row is not None, f"Person with id={person_id} not found"
+    return str(row[0])
 
 
 def _property_flag_filters(key: str, value: str, rollout_percentage: int = 100) -> dict[str, Any]:

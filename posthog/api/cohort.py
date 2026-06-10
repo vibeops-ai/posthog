@@ -1698,9 +1698,7 @@ def _batch_evaluate_flag_page_with_retries(
     raise last_error
 
 
-def get_cohort_actors_for_feature_flag(
-    cohort_id: int, flag: str, team_id: int, batchsize: int = 1_000
-) -> list[str] | None:
+def get_cohort_actors_for_feature_flag(cohort_id: int, flag: str, team_id: int, batchsize: int = 1_000) -> None:
     """
     Populate a static cohort with the persons matched by a feature flag.
 
@@ -1712,10 +1710,10 @@ def get_cohort_actors_for_feature_flag(
     try:
         feature_flag = FeatureFlag.objects.get(team__project_id=project_id, key=flag)
     except FeatureFlag.DoesNotExist:
-        return []
+        return
 
     if not feature_flag.active or feature_flag.aggregation_group_type_index is not None:
-        return []
+        return
 
     cohort = Cohort.objects.get(pk=cohort_id, team__project_id=project_id)
     # Pin the flag definition for the whole run: every page sends this version and the
@@ -1776,16 +1774,17 @@ def get_cohort_actors_for_feature_flag(
         error_code = (
             CohortErrorCode.FLAG_CHANGED if isinstance(err, FlagVersionConflictError) else CohortErrorCode.UNKNOWN
         )
+        # The history `error` field is user-visible via the calculation history API, so
+        # store the friendly message; raw exception details (internal URLs, instance
+        # config) stay in logs and error tracking only.
         CohortCalculationHistory.objects.create(
             team_id=team_id,
             cohort=cohort,
             filters=cohort.filters or {},
             started_at=started_at,
             finished_at=timezone.now(),
-            error=str(err),
+            error=get_friendly_error_message(error_code),
             error_code=error_code,
         )
         cohort._safe_save_cohort_state(team_id=team_id, processing_error=err)
         raise
-
-    return None

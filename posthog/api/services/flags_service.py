@@ -8,6 +8,7 @@ flags service. This module provides a shared HTTP client and proxy function.
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 from posthog.security.outbound_proxy import internal_requests_session
 
@@ -146,16 +147,19 @@ def batch_evaluate_flag_for_team(
         The page as a dict: {"matched_person_uuids": [...], "next_cursor": int | None, "errors_count": int}
 
     Raises:
+        ImproperlyConfigured: `INTERNAL_REQUEST_TOKEN` is not set
         FlagVersionConflictError: The flag's version no longer matches `expected_version`
         requests.RequestException: If the HTTP request fails (timeout, connection error, etc.)
         requests.HTTPError: If the service returns a non-2xx status code
     """
     flags_service_url = getattr(settings, "FEATURE_FLAGS_SERVICE_URL", "http://localhost:3001")
 
-    headers = {}
+    # The service refuses all internal requests when its token is unset, so an empty
+    # token here can only ever produce an opaque 401 — fail fast with the real cause.
     internal_request_token = settings.INTERNAL_REQUEST_TOKEN
-    if internal_request_token and internal_request_token.strip():
-        headers["Authorization"] = f"Bearer {internal_request_token}"
+    if not internal_request_token or not internal_request_token.strip():
+        raise ImproperlyConfigured("INTERNAL_REQUEST_TOKEN must be set for batch flag evaluation")
+    headers = {"Authorization": f"Bearer {internal_request_token}"}
 
     response = _FLAGS_SERVICE_SESSION.post(
         f"{flags_service_url}/internal/batch_flag_evaluation",

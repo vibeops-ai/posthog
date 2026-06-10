@@ -7592,7 +7592,7 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
 
     @patch("posthog.api.cohort.batch_evaluate_flag_for_team")
     def test_matched_persons_are_added_to_cohort(self, mock_batch_evaluate):
-        flag = self._create_flag()
+        self._create_flag()
         p1 = _create_person(team=self.team, distinct_ids=["person1"], properties={"key": "value"}, immediate=True)
         p2 = _create_person(team=self.team, distinct_ids=["person2"], properties={"key": "value"}, immediate=True)
         _create_person(team=self.team, distinct_ids=["person3"], properties={}, immediate=True)
@@ -7607,7 +7607,7 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
             team_id=self.team.pk,
             project_id=self.team.project_id,
             flag_key="some-feature",
-            expected_version=flag.version or 0,
+            expected_version=1,
             cursor=0,
             limit=1_000,
         )
@@ -7696,7 +7696,10 @@ class TestCohortGenerationForFeatureFlag(APIBaseTest, ClickhouseTestMixin):
         self.assertEqual(cohort.errors_calculating, 1)
         history = CohortCalculationHistory.objects.get(cohort=cohort)
         self.assertEqual(history.error_code, CohortErrorCode.UNKNOWN)
-        self.assertIn("connection refused", history.error)
+        # The user-visible error is the friendly message, never the raw exception
+        # (which can contain internal service URLs).
+        self.assertEqual(history.error, get_friendly_error_message(CohortErrorCode.UNKNOWN))
+        self.assertNotIn("connection refused", history.error)
 
     @patch("posthog.api.cohort.time.sleep")
     @patch("posthog.api.cohort.batch_evaluate_flag_for_team")
