@@ -1,11 +1,6 @@
 //! Integration tests for the internal batch flag evaluation endpoint
 //! (`POST /internal/batch_flag_evaluation`), which backs flag-driven static cohort
 //! generation.
-//!
-//! Several scenarios are ports of Django's `TestCohortGenerationForFeatureFlag`
-//! (products/feature_flags/backend/api/test/test_feature_flag.py); deliberate
-//! divergences from the Python task (deterministic distinct_id, live-evaluation
-//! semantics for missing properties) are asserted as the new behavior.
 
 use anyhow::Result;
 use reqwest::StatusCode;
@@ -149,7 +144,7 @@ async fn test_missing_and_deleted_flags_return_not_found() -> Result<()> {
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
 
-    // Non-existent flag (Python: test_creating_static_cohort_with_non_existing_flag)
+    // Non-existent flag
     let res = send_batch_request(
         &server,
         Some(INTERNAL_TOKEN),
@@ -158,8 +153,8 @@ async fn test_missing_and_deleted_flags_return_not_found() -> Result<()> {
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    // Deleted flag (Python: test_creating_static_cohort_with_deleted_flag) — the flag
-    // fetch excludes deleted flags, so this is indistinguishable from a missing flag.
+    // Deleted flag — the flag fetch excludes deleted flags, so this is
+    // indistinguishable from a missing flag.
     let mut deleted = flag_row(
         team.id,
         "deleted-flag",
@@ -181,8 +176,8 @@ async fn test_missing_and_deleted_flags_return_not_found() -> Result<()> {
 
 #[tokio::test]
 async fn test_inactive_flag_rejected() -> Result<()> {
-    // Python: test_creating_static_cohort_with_inactive_flag. Django returns [] without
-    // calling us; this guard is defensive.
+    // The Django caller returns [] for inactive flags without calling us; this guard
+    // is defensive.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -210,8 +205,8 @@ async fn test_inactive_flag_rejected() -> Result<()> {
 
 #[tokio::test]
 async fn test_group_aggregated_flag_rejected() -> Result<()> {
-    // Python: test_creating_static_cohort_with_group_flag. Django returns [] without
-    // calling us; this guard is defensive.
+    // The Django caller returns [] for group-aggregated flags without calling us;
+    // this guard is defensive.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -511,8 +506,7 @@ async fn test_cursor_pagination_covers_all_persons() -> Result<()> {
 
 #[tokio::test]
 async fn test_person_with_no_distinct_ids_is_skipped() -> Result<()> {
-    // Python: test_creating_static_cohort_with_no_person_distinct_ids — almost-deleted
-    // persons (no distinct_ids) are skipped without counting as errors.
+    // Almost-deleted persons (no distinct_ids) are skipped without counting as errors.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -573,10 +567,9 @@ async fn test_person_with_no_distinct_ids_is_skipped() -> Result<()> {
 
 #[tokio::test]
 async fn test_distinct_id_choice_is_deterministic_min_id() -> Result<()> {
-    // Deliberate divergence from Python (which picked an arbitrary one of up to 3
-    // distinct_ids): evaluation uses the distinct_id with the lowest
-    // posthog_persondistinctid.id. For a 50% flag, the outcome must follow the FIRST
-    // distinct_id's hash, not the second's.
+    // Evaluation uses the distinct_id with the lowest posthog_persondistinctid.id.
+    // For a 50% flag, the outcome must follow the FIRST distinct_id's hash, not the
+    // second's.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -645,9 +638,8 @@ async fn test_distinct_id_choice_is_deterministic_min_id() -> Result<()> {
 
 #[tokio::test]
 async fn test_experience_continuity_overrides_read_but_never_written() -> Result<()> {
-    // Python: test_creating_static_cohort_with_experience_continuity_flag. An existing
-    // hash key override must be honored (read), and the batch endpoint must never write
-    // new overrides (the matcher runs with skip_writes).
+    // An existing hash key override must be honored (read), and the batch endpoint
+    // must never write new overrides (the matcher runs with skip_writes).
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -830,9 +822,8 @@ async fn test_static_and_dynamic_cohort_conditions() -> Result<()> {
 #[tokio::test]
 async fn test_missing_property_negative_operator_uses_live_semantics() -> Result<()> {
     // Live Rust evaluation explicitly treats a missing property as matching `is_not`
-    // (see the IsNot arm of `match_property`), which lines up with Python's task
-    // injecting empty-string defaults for negative operators. The batch endpoint must
-    // follow live: a person missing the property still matches `is_not`.
+    // (see the IsNot arm of `match_property`). The batch endpoint must follow live:
+    // a person missing the property still matches `is_not`.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;

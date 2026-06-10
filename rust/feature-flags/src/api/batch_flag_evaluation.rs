@@ -171,9 +171,9 @@ struct PersonScanRow {
 }
 
 /// Scans one page of a team's persons in `id` order, attaching the distinct_id with the
-/// lowest `posthog_persondistinctid.id` (a deterministic choice, unlike the live path's
-/// arbitrary pick). Persons with no distinct_ids come back with `distinct_id = NULL` and
-/// still advance the cursor, so a run of distinct_id-less persons cannot stall paging.
+/// lowest `posthog_persondistinctid.id` (a deterministic choice). Persons with no
+/// distinct_ids come back with `distinct_id = NULL` and still advance the cursor, so a
+/// run of distinct_id-less persons cannot stall paging.
 async fn scan_persons_page(
     reader: PostgresReader,
     team_id: i32,
@@ -380,8 +380,7 @@ async fn handle_batch_flag_evaluation(
     let mut errors_count: u64 = 0;
 
     for row in rows {
-        // Persons with zero distinct_ids (almost-deleted) are skipped, matching the
-        // Python task's behavior.
+        // Persons with zero distinct_ids (almost-deleted) are skipped.
         let Some(distinct_id) = row.distinct_id else {
             record_person_outcome("skipped_no_distinct_id");
             continue;
