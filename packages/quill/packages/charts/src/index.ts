@@ -16,6 +16,8 @@ export { TimeSeriesBarChart } from './charts/TimeSeriesBarChart/TimeSeriesBarCha
 export type { TimeSeriesBarChartConfig, TimeSeriesBarChartProps } from './charts/TimeSeriesBarChart/TimeSeriesBarChart'
 export { Sparkline } from './charts/Sparkline/Sparkline'
 export type { SparklineProps } from './charts/Sparkline/Sparkline'
+export { MetricCard } from './components/MetricCard/MetricCard'
+export type { MetricCardProps, ChangeColor, MetricChange } from './components/MetricCard/MetricCard'
 
 // Base chart (for building new chart types)
 export { Chart } from './core/Chart'
@@ -85,6 +87,8 @@ export type { ThemeFromCssOptions } from './core/theme'
 
 // Built-in tooltip (for reference or extension)
 export { DefaultTooltip } from './overlays/DefaultTooltip'
+// Shared tooltip surface — reuse to build custom tooltips with the quill look
+export { TooltipSurface, TooltipSwatch, TOOLTIP_FALLBACK_BG, TOOLTIP_FALLBACK_COLOR } from './overlays/TooltipSurface'
 
 // Optional overlays
 export { ReferenceLine, ReferenceLines } from './overlays/ReferenceLine'
@@ -98,7 +102,7 @@ export type {
     ReferenceLineVariant,
 } from './overlays/ReferenceLine'
 export { ValueLabels } from './overlays/ValueLabels'
-export type { ValueLabelsProps } from './overlays/ValueLabels'
+export type { ValueLabelContext, ValueLabelFormatter, ValueLabelsProps } from './overlays/ValueLabels'
 export { AxisTitles } from './overlays/AxisTitles'
 export type { AxisTitlesProps } from './overlays/AxisTitles'
 
