@@ -61,8 +61,10 @@ pub struct BatchFlagEvaluationRequest {
     pub project_id: Option<i64>,
     pub flag_key: String,
     /// Optimistic-lock pin: the flag `version` Django read before starting the run.
-    /// Nullable versions coerce to 0 on both sides.
-    pub expected_version: i32,
+    /// Nullable versions coerce to 0 on both sides, so JSON `null` is accepted and
+    /// treated as 0.
+    #[serde(default)]
+    pub expected_version: Option<i32>,
     /// Exclusive lower bound on `posthog_person.id`; 0 (default) starts from the beginning.
     #[serde(default)]
     pub cursor: i64,
@@ -292,7 +294,8 @@ async fn handle_batch_flag_evaluation(
     )
     .await?;
 
-    if flags_vec[target_index].version.unwrap_or(0) != request.expected_version {
+    let expected_version = request.expected_version.unwrap_or(0);
+    if flags_vec[target_index].version.unwrap_or(0) != expected_version {
         (flags_vec, target_index) = fetch_flags_with_target(
             state.database_pools.non_persons_writer.clone(),
             request.team_id,
@@ -300,9 +303,9 @@ async fn handle_batch_flag_evaluation(
         )
         .await?;
         let actual = flags_vec[target_index].version.unwrap_or(0);
-        if actual != request.expected_version {
+        if actual != expected_version {
             return Err(BatchFlagEvaluationError::VersionConflict {
-                expected: request.expected_version,
+                expected: expected_version,
                 actual,
             });
         }
@@ -376,10 +379,10 @@ async fn handle_batch_flag_evaluation(
     let mut matched_person_uuids: Vec<Uuid> = Vec::new();
     let mut errors_count: u64 = 0;
 
-    for row in &rows {
+    for row in rows {
         // Persons with zero distinct_ids (almost-deleted) are skipped, matching the
         // Python task's behavior.
-        let Some(distinct_id) = row.distinct_id.clone() else {
+        let Some(distinct_id) = row.distinct_id else {
             record_person_outcome("skipped_no_distinct_id");
             continue;
         };

@@ -291,6 +291,43 @@ async fn test_version_mismatch_returns_conflict_with_actual_version() -> Result<
 }
 
 #[tokio::test]
+async fn test_null_expected_version_coerces_to_zero() -> Result<()> {
+    let context = TestContext::new(None).await;
+    let team = context.insert_new_team(None).await?;
+    let server = ServerHandle::for_config(batch_eval_config()).await;
+
+    context
+        .insert_flag(
+            team.id,
+            Some(flag_row(
+                team.id,
+                "null-version-flag",
+                json!({"groups": [{"rollout_percentage": 100}]}),
+            )),
+        )
+        .await?;
+
+    // JSON null and an omitted field both mean "expect version 0", matching a flag
+    // whose version column is NULL.
+    let null_body = json!({
+        "team_id": team.id,
+        "flag_key": "null-version-flag",
+        "expected_version": null,
+    });
+    let res = send_batch_request(&server, Some(INTERNAL_TOKEN), &null_body).await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let omitted_body = json!({
+        "team_id": team.id,
+        "flag_key": "null-version-flag",
+    });
+    let res = send_batch_request(&server, Some(INTERNAL_TOKEN), &omitted_body).await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_property_filter_selects_matching_persons() -> Result<()> {
     // Port of the core matching behavior in test_creating_static_cohort_iterator: persons
     // matching the property filter are included, others are not.
