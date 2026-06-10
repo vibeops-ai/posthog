@@ -632,6 +632,24 @@ class TestApproveRun:
         assert again.approved is True
         assert again.approved_at == approved_at  # unchanged — the second call did no work
 
+    @pytest.mark.parametrize("comment_on_pr,expect_comment", [(True, True), (False, False)])
+    def test_finalize_comment_on_pr_gates_approval_comment(self, repo, user, mocker, comment_on_pr, expect_comment):
+        # comment_on_pr is an opt-in gate on the post-approval PR comment dispatch.
+        run = self._completed_two_change_run(repo, mocker)
+        mocker.patch.object(logic, "_post_commit_status")
+        mocker.patch.object(logic.transaction, "on_commit", side_effect=lambda fn, *args, **kwargs: fn())
+        delay = mocker.patch("products.visual_review.backend.tasks.tasks.post_approval_comment.delay")
+
+        logic.finalize_run(
+            run_id=run.id,
+            user_id=user.id,
+            approve_all=True,
+            commit_to_github=True,
+            comment_on_pr=comment_on_pr,
+        )
+
+        assert delay.called is expect_comment
+
 
 @pytest.mark.django_db(databases=PRODUCT_DATABASES)
 class TestApproveSnapshots:
@@ -2579,6 +2597,15 @@ class TestApprovalComment:
         # Long-lived URL so GitHub's image proxy can still fetch it later
         assert f"exp={logic._COMMENT_IMAGE_URL_EXPIRATION}" in body
 
+    def test_build_approval_comment_body_deep_links_each_snapshot(self, repo, run_with_artifacts, mocker):
+        mocker.patch.object(logic, "ArtifactStorage", self._fake_storage())
+
+        body = logic._build_approval_comment_body(run_with_artifacts, repo, None)
+
+        # Each snapshot name links straight to its deep link on the run page
+        changed = run_with_artifacts.snapshots.get(identifier="Login/Form")
+        assert f"[`Login/Form`]({logic._run_url(run_with_artifacts, repo)}?snapshot={changed.id})" in body
+
     def test_build_approval_comment_body_caps_at_eight_and_links_out(self, repo, mocker):
         mocker.patch.object(logic, "ArtifactStorage", self._fake_storage())
 
@@ -2617,12 +2644,21 @@ class TestApprovalComment:
         # Still carries the textual summary
         assert "1 changed, 1 new, 1 removed." in body
 
-    def test_image_cell_escapes_alt_text(self):
-        cell = logic._image_cell("https://cdn.example/x", 'a"b')
+    def test_image_cell_escapes_alt_and_src(self):
+        # Both attributes are escaped so a quote in either can't break out of the tag
+        cell = logic._image_cell('https://cdn.example/x?a="b', 'a"b')
         assert 'alt="a&quot;b"' in cell
+        assert 'src="https://cdn.example/x?a=&quot;b"' in cell
 
-    def test_snapshot_name_cell_escapes_pipes(self):
-        assert logic._snapshot_name_cell("a|b") == "`a\\|b`"
+    @pytest.mark.parametrize(
+        "identifier,expected",
+        [
+            ("a|b", "`a\\|b`"),  # pipes escaped so the cell stays intact
+            ("a`b", "`ab`"),  # backticks stripped so the code span isn't closed early
+        ],
+    )
+    def test_snapshot_name_cell_escapes_markdown(self, identifier, expected):
+        assert logic._snapshot_name_cell(identifier) == expected
 
     def test_snapshot_name_cell_collapses_control_characters(self):
         # Newlines/tabs/carriage returns would otherwise break out of the table row

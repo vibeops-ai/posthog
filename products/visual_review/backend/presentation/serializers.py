@@ -197,6 +197,16 @@ class FinalizeRunInputSerializer(DataclassSerializer):
             "greened and `metadata.baseline_commit_sha` is absent."
         ),
     )
+    comment_on_pr = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Opt in to posting the post-approval comment (with the before/after snapshot images) back to the PR. "
+            "Defaults false — finalizing is quiet and reviewers see the changes in PostHog. Set true to also "
+            "comment. The comment is only posted when the run was initiated from a GitHub review prompt and the "
+            "repo has PR comments enabled, so this flag is an additional opt-in on top of those conditions."
+        ),
+    )
 
     class Meta:
         dataclass = FinalizeRunRequestInput
