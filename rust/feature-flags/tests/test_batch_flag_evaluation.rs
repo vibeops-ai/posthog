@@ -792,10 +792,10 @@ async fn test_static_and_dynamic_cohort_conditions() -> Result<()> {
 
 #[tokio::test]
 async fn test_missing_property_negative_operator_uses_live_semantics() -> Result<()> {
-    // Deliberate divergence from Python's task: get_default_person_property injected
-    // empty-string defaults so persons MISSING a property matched negative operators
-    // (is_not, not_icontains). Live Rust evaluation has no such defaults — a person
-    // without the property does not match `is_not`. The batch endpoint follows live.
+    // Live Rust evaluation explicitly treats a missing property as matching `is_not`
+    // (see the IsNot arm of `match_property`), which lines up with Python's task
+    // injecting empty-string defaults for negative operators. The batch endpoint must
+    // follow live: a person missing the property still matches `is_not`.
     let context = TestContext::new(None).await;
     let team = context.insert_new_team(None).await?;
     let server = ServerHandle::for_config(batch_eval_config()).await;
@@ -836,15 +836,19 @@ async fn test_missing_property_negative_operator_uses_live_semantics() -> Result
     assert_eq!(res.status(), StatusCode::OK);
     let json_response = res.json::<Value>().await?;
 
-    let expected = vec![
+    let mut expected = vec![
         context
             .get_person_uuid_by_distinct_id(team.id, "neg_has_other_value")
             .await?,
+        context
+            .get_person_uuid_by_distinct_id(team.id, "neg_missing_property")
+            .await?,
     ];
+    expected.sort();
     assert_eq!(
         matched_uuids(&json_response),
         expected,
-        "a person missing the property must NOT match is_not (live semantics, not Python's empty-string default)"
+        "a person missing the property must match is_not, like live evaluation does"
     );
 
     Ok(())
