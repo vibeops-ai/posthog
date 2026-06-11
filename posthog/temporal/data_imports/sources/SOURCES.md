@@ -89,6 +89,7 @@ the row lists both.
 | jira             | HTTP                        | requests                                                        | ✅                          |
 | klaviyo          | HTTP                        | requests                                                        | ✅                          |
 | launchdarkly     | HTTP                        | requests                                                        | ✅                          |
+| lightspeed_retail | HTTP                       | requests                                                        | ✅                          |
 | linear           | HTTP                        | requests                                                        | ✅                          |
 | lever            | HTTP                        | requests                                                        | ✅                          |
 | linkedin_ads     | HTTP (vendor SDK, RESTli)   | linkedin-api (RestliClient)                                     | ⚠️                          |
@@ -252,7 +253,6 @@ doesn't conflict with concurrent PRs.
 - kustomer
 - lattice
 - lever
-- lightspeed_retail
 - mailgun
 - marketo
 - matomo
