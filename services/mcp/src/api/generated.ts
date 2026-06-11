@@ -19019,6 +19019,8 @@ export namespace Schemas {
       approve_all?: boolean;
       /** Whether the server commits the approved baseline to the PR branch and greens the gate (the normal path — leave true). Set false only for tooling that commits the baseline itself: the server skips the commit and returns the signed YAML in `baseline_content` instead. With false, the gate is NOT greened and `metadata.baseline_commit_sha` is absent. */
       commit_to_github?: boolean;
+      /** Opt in to posting the post-approval comment (with the before/after snapshot images) back to the PR. Defaults false — finalizing is quiet and reviewers see the changes in PostHog. Set true to also comment. The comment is only posted when the run was initiated from a GitHub review prompt and the repo has PR comments enabled, so this flag is an additional opt-in on top of those conditions. */
+      comment_on_pr?: boolean;
     }
 
     export interface FlagValueItem {
